@@ -499,4 +499,54 @@ class SchoolMovementCutoffTest {
         assertFalse(StaffPermissions.canPerform(StaffRole.MEDICO_ESCOLAR, StaffAction.RECORD_SCHOOL_MOVEMENT))
         assertFalse(StaffPermissions.canPerform(StaffRole.UDEII, StaffAction.RECORD_SCHOOL_MOVEMENT))
     }
+
+    @Test
+    fun testFuturoIngresoNoSeCuentaEnCorteHistoricoNiEnCohorteInicial() = runBlocking {
+        val studentRepo = MockStudentRepositoryImpl()
+        val stu1 = createTestStudent("STU-FUT-1", "MAT-F1", "Valeria", "Solís", "Vega", "1-A", "SOVV120515MMCRN01")
+        val stu2 = createTestStudent("STU-FUT-2", "MAT-F2", "Diego", "Navarro", "Ramos", "1-A", "NARD120515HMCRN02")
+        val testStudents = listOf(stu1, stu2)
+
+        val repo = MockSchoolMovementRepositoryImpl(studentRepo, mutableListOf(), testStudents)
+        repo.recordMovement(
+            SchoolMovementRecord("M-F1", "INST-001", "STU-FUT-1", SchoolMovementType.INSCRIPCION_INICIAL, "2026-08-28")
+        )
+        repo.recordMovement(
+            SchoolMovementRecord("M-F2", "INST-001", "STU-FUT-2", SchoolMovementType.ALTA_EXTEMPORANEA, "2026-10-15")
+        )
+
+        // Corte al 30 de septiembre: Diego aún no ingresa
+        val snapshotSep = repo.calculateCutoff("2026-09-30", "2026-08-28")
+        assertEquals(1, snapshotSep.totalActiveStudents, "Solo Valeria debe estar activa al 30 de septiembre")
+        assertEquals(1, snapshotSep.initialCohortTotal, "La cohorte base al 28 de agosto solo debe tener 1 alumno (Valeria)")
+
+        val diegoDetail = snapshotSep.studentDetails.first { it.studentId == "STU-FUT-2" }
+        assertEquals(StudentCutoffStatus.NO_INGRESADO, diegoDetail.status, "Diego debe figurar como NO_INGRESADO en septiembre")
+
+        // Corte al 31 de octubre: Diego ya ingresó
+        val snapshotOct = repo.calculateCutoff("2026-10-31", "2026-08-28")
+        assertEquals(2, snapshotOct.totalActiveStudents, "Ambos deben estar activos en octubre")
+        assertEquals(1, snapshotOct.initialCohortTotal, "La cohorte base sigue siendo 1 alumno")
+        assertEquals(1, snapshotOct.newEnrollmentsInPeriod, "Diego computa como nueva alta en periodo")
+    }
+
+    @Test
+    fun testReplayCronologicoActualizaGrupoConAltaExtemporanea() = runBlocking {
+        val studentRepo = MockStudentRepositoryImpl()
+        val stu = createTestStudent("STU-REP-1", "MAT-R1", "Jimena", "Pacheco", "Ortiz", "1-A", "PAOJ120515MMCRN01")
+        val testStudents = listOf(stu)
+
+        val repo = MockSchoolMovementRepositoryImpl(studentRepo, mutableListOf(), testStudents)
+        // 1. Inscrito en 1-A al inicio
+        repo.recordMovement(SchoolMovementRecord("M-R1", "INST-001", "STU-REP-1", SchoolMovementType.INSCRIPCION_INICIAL, "2026-08-28", toGroup = "1-A"))
+        // 2. Baja administrativa el 10 de septiembre
+        repo.recordMovement(SchoolMovementRecord("M-R2", "INST-001", "STU-REP-1", SchoolMovementType.BAJA_ADMINISTRATIVA, "2026-09-10", departureCategory = DepartureCategory.BAJA_ADMINISTRATIVA))
+        // 3. Reingreso extemporáneo a 1-B el 20 de septiembre
+        repo.recordMovement(SchoolMovementRecord("M-R3", "INST-001", "STU-REP-1", SchoolMovementType.ALTA_EXTEMPORANEA, "2026-09-20", toGroup = "1-B"))
+
+        val snapshot = repo.calculateCutoff("2026-09-30", "2026-08-28")
+        val detalleJimena = snapshot.studentDetails.first { it.studentId == "STU-REP-1" }
+        assertEquals(StudentCutoffStatus.ACTIVO, detalleJimena.status)
+        assertEquals("1-B", detalleJimena.assignedGroup, "El replay cronológico debe asignar 1-B del alta extemporánea")
+    }
 }

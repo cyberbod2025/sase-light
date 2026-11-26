@@ -57,13 +57,13 @@ class AttendanceDomainAndEvaluatorTest {
         val resM1 = repo.scheduleOrOpenSession(session, MockAttendanceData.GROUP_1A_ID, date, moduleNumber = 1)
         val snapM1 = assertIs<AttendanceResult.Success<ClassAttendanceSnapshot>>(resM1).value
         assertEquals(1, snapM1.moduleNumber)
-        assertEquals("session-${MockAttendanceData.GROUP_1A_ID}-$date-m1", snapM1.sessionId)
+        assertEquals("session-${MockAttendanceData.GROUP_1A_ID}-${session.membershipId}-$date-m1", snapM1.sessionId)
 
         // Programar Módulo 2 en la misma fecha
         val resM2 = repo.scheduleOrOpenSession(session, MockAttendanceData.GROUP_1A_ID, date, moduleNumber = 2)
         val snapM2 = assertIs<AttendanceResult.Success<ClassAttendanceSnapshot>>(resM2).value
         assertEquals(2, snapM2.moduleNumber)
-        assertEquals("session-${MockAttendanceData.GROUP_1A_ID}-$date-m2", snapM2.sessionId)
+        assertEquals("session-${MockAttendanceData.GROUP_1A_ID}-${session.membershipId}-$date-m2", snapM2.sessionId)
 
         // Ambos módulos coexisten independientemente
         assertTrue(snapM1.sessionId != snapM2.sessionId)
@@ -487,5 +487,35 @@ class AttendanceDomainAndEvaluatorTest {
         assertEquals(0, student4.capturedRecords)
         assertEquals(0.0, student4.coveragePct)
         assertFalse(student4.isDefinitive)
+    }
+
+    @Test
+    fun testValidacionDeFechaCompletaEnViewModelNoProgramaFechasParciales() = runBlocking {
+        val repo = MockAttendanceRepositoryImpl()
+        val session = createTeacherSession()
+        val vm = com.example.viewmodel.ClassAttendanceViewModel(repository = repo, session = session)
+
+        vm.selectGroup(MockAttendanceData.groups.first { it.id == MockAttendanceData.GROUP_1A_ID })
+        vm.setDate("2026-10-1") // Incompleto mientras el docente escribe
+        assertEquals(null, vm.state.value.snapshot, "No debe abrirse sesión para fecha incompleta '2026-10-1'")
+
+        vm.setDate("2026-10-15") // Fecha completa válida
+        kotlinx.coroutines.delay(100)
+        assertEquals("2026-10-15", vm.state.value.snapshot?.date, "Debe abrir sesión para fecha ISO completa '2026-10-15'")
+    }
+
+    @Test
+    fun testGeneracionDeIdDeSesionIncluyeMembresiaParaEvitarSobreescritura() = runBlocking {
+        val repo = MockAttendanceRepositoryImpl()
+        val docSession = createTeacherSession(membershipId = MockAttendanceData.TEACHER_1A_MEMBERSHIP_ID, role = StaffRole.DOCENTE)
+        val dirSession = createTeacherSession(membershipId = "membership-dir-demo", role = StaffRole.DIRECCION)
+
+        val resDoc = repo.scheduleOrOpenSession(docSession, MockAttendanceData.GROUP_1A_ID, "2026-10-15", 1, SessionStatus.PROGRAMADA)
+        val resDir = repo.scheduleOrOpenSession(dirSession, MockAttendanceData.GROUP_1A_ID, "2026-10-15", 1, SessionStatus.PROGRAMADA)
+
+        val snapDoc = assertIs<AttendanceResult.Success<ClassAttendanceSnapshot>>(resDoc).value
+        val snapDir = assertIs<AttendanceResult.Success<ClassAttendanceSnapshot>>(resDir).value
+
+        assertTrue(snapDoc.sessionId != snapDir.sessionId, "Las sesiones abiertas por diferentes membresías deben tener IDs distintos")
     }
 }

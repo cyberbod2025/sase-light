@@ -370,6 +370,14 @@ BEGIN
     FOR v_entry IN SELECT * FROM jsonb_array_elements(p_entries) LOOP
         v_student_id := (v_entry.value ->> 'student_id')::UUID;
         
+        -- Validar que el estudiante pertenezca al grupo de la sesión
+        IF NOT EXISTS (
+            SELECT 1 FROM public.group_students
+            WHERE id = v_student_id AND group_id = v_group_id AND active = true
+        ) THEN
+            RAISE EXCEPTION 'SASE_ATTENDANCE_STUDENT_NOT_IN_GROUP: %', v_student_id USING errcode = '22023';
+        END IF;
+
         IF (v_entry.value ->> 'presence') IS NOT NULL THEN
             v_presence := (v_entry.value ->> 'presence')::public.attendance_presence_status;
             v_punctuality := COALESCE((v_entry.value ->> 'punctuality')::public.attendance_punctuality_status, 

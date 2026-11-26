@@ -77,13 +77,16 @@ class MockAttendanceRepositoryImpl(
         )
 
         val stored = sessionsByKey.getOrPut(key) {
-            val newId = "session-${groupId}-$date-m$moduleNumber"
+            val newId = "session-${groupId}-${session.membershipId}-$date-m$moduleNumber"
             StoredSession(
                 id = newId,
                 key = key,
                 status = status,
                 notes = notes
-            ).also { sessionsById[newId] = it }
+            ).also {
+                sessionsById[newId] = it
+                sessionsById.putIfAbsent("session-${groupId}-$date-m$moduleNumber", it)
+            }
         }
 
         return AttendanceResult.Success(buildSnapshot(stored, group))
