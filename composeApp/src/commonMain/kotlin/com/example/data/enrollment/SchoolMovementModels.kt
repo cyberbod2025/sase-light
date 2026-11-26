@@ -209,6 +209,11 @@ object SchoolMovementEvaluator {
             .toSet()
 
         // 2. Filtrar movimientos válidos hasta la fecha de corte y ordenarlos deterministamente
+        val allValidMovements = movements
+            .filter { it.id !in supersededIds }
+            .sortedWith(DETERMINISTIC_ORDER)
+        val allMovementsByStudent = allValidMovements.groupBy { it.studentId }
+
         val activeMovements = movements
             .filter { it.id !in supersededIds && it.effectiveDate <= cutoffDate }
             .sortedWith(DETERMINISTIC_ORDER)
@@ -225,7 +230,7 @@ object SchoolMovementEvaluator {
         val initialCohortGroupByStudent = mutableMapOf<String, String>()
 
         for (student in students) {
-            val allStudentMoves = movementsByStudent[student.id].orEmpty()
+            val allStudentMoves = allMovementsByStudent[student.id].orEmpty()
             val firstMove = allStudentMoves.firstOrNull()
             if (firstMove != null &&
                 firstMove.effectiveDate > cohortStartDate &&
@@ -252,9 +257,9 @@ object SchoolMovementEvaluator {
                     initialCohortStudents.add(student.id)
                     initialCohortGroupByStudent[student.id] = lastMove.toGroup ?: student.group
                 }
-            } else {
+            } else if (allStudentMoves.isEmpty() && cohortStartDate >= "2026-08-28") {
                 initialCohortStudents.add(student.id)
-                initialCohortGroupByStudent[student.id] = firstMove?.fromGroup ?: student.group
+                initialCohortGroupByStudent[student.id] = student.group
             }
         }
 
@@ -267,6 +272,29 @@ object SchoolMovementEvaluator {
         var pendingClarificationCount = 0
 
         for (student in students) {
+            val allStudentMoves = allMovementsByStudent[student.id].orEmpty()
+            val firstMove = allStudentMoves.firstOrNull()
+            if (firstMove != null && firstMove.effectiveDate > cutoffDate &&
+                firstMove.movementType in setOf(
+                    SchoolMovementType.INSCRIPCION_INICIAL,
+                    SchoolMovementType.ALTA_EXTEMPORANEA
+                )
+            ) {
+                studentDetails.add(
+                    StudentCutoffDetail(
+                        studentId = student.id,
+                        fullName = student.fullName,
+                        curp = student.curp,
+                        officialId = student.enrollmentId.ifBlank { student.preApplicationFolio ?: student.id },
+                        status = StudentCutoffStatus.NO_INGRESADO,
+                        assignedGroup = firstMove.toGroup ?: student.group,
+                        effectiveMovementDate = firstMove.effectiveDate,
+                        movementType = firstMove.movementType
+                    )
+                )
+                continue
+            }
+
             val history = movementsByStudent[student.id].orEmpty()
             if (history.isEmpty()) {
                 val status = if (cutoffDate >= cohortStartDate) StudentCutoffStatus.ACTIVO else StudentCutoffStatus.NO_INGRESADO
@@ -283,11 +311,25 @@ object SchoolMovementEvaluator {
                     )
                 )
             } else {
-                val lastEvent = history.last()
-                val currentGroup = when (lastEvent.movementType) {
-                    SchoolMovementType.CAMBIO_DE_GRUPO -> lastEvent.toGroup ?: student.group
-                    else -> lastEvent.toGroup ?: lastEvent.fromGroup ?: student.group
+                var currentGroup = student.group
+                for (m in history) {
+                    when (m.movementType) {
+                        SchoolMovementType.INSCRIPCION_INICIAL,
+                        SchoolMovementType.ALTA_EXTEMPORANEA,
+                        SchoolMovementType.REINCORPORACION -> {
+                            if (!m.toGroup.isNullOrBlank()) {
+                                currentGroup = m.toGroup
+                            }
+                        }
+                        SchoolMovementType.CAMBIO_DE_GRUPO -> {
+                            if (!m.toGroup.isNullOrBlank()) {
+                                currentGroup = m.toGroup
+                            }
+                        }
+                        else -> Unit
+                    }
                 }
+                val lastEvent = history.last()
 
                 val status = when (lastEvent.movementType) {
                     SchoolMovementType.INSCRIPCION_INICIAL,

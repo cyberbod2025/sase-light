@@ -148,15 +148,20 @@ class ClassAttendanceViewModel(
         openSession()
     }
 
+    companion object {
+        val ISO_DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
+    }
+
     fun setDate(date: String) {
-        if (date.isBlank() || date == _state.value.selectedDate) return
+        val trimmed = date.trim()
+        if (trimmed.isBlank() || trimmed == _state.value.selectedDate) return
         _state.value = _state.value.copy(
-            selectedDate = date,
+            selectedDate = trimmed,
             snapshot = null,
             draftEntries = emptyMap(),
             successMessage = null
         )
-        if (_state.value.selectedGroup != null) {
+        if (_state.value.selectedGroup != null && trimmed.matches(ISO_DATE_REGEX)) {
             openSession()
         }
     }
@@ -177,6 +182,9 @@ class ClassAttendanceViewModel(
     fun openSession() {
         val group = _state.value.selectedGroup ?: return
         val date = _state.value.selectedDate
+        if (!date.matches(ISO_DATE_REGEX)) {
+            return
+        }
         val module = _state.value.selectedModule
         val status = _state.value.sessionStatus
 
